@@ -1,0 +1,13 @@
+[project]
+name = "smol-llm"
+version = "0.0.1"
+description = "Always-on, local, screen-aware assistant"
+requires-python = ">=3.9"
+dependencies = []  # eval harness is stdlib-only on purpose
+
+[project.optional-dependencies]
+# Only needed once a model is chosen; kept out of the default install.
+mlx = ["mlx-lm", "mlx-vlm"]
+
+[tool.uv]
+package = false

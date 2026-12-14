@@ -1,0 +1,3 @@
+{"id": "ex-qa-01", "question": "In one sentence, what is the difference between a process and a thread?", "reference": "A process has its own address space; threads inside a process share memory.", "tags": ["general"]}
+{"id": "ex-qa-02", "question": "What is 17 * 23?", "reference": "391", "tags": ["general", "math"]}
+{"id": "ex-qa-03", "question": "Explain what a Python virtual environment is in two sentences.", "reference": "An isolated directory with its own interpreter and installed packages so projects don't conflict.", "tags": ["general"]}
