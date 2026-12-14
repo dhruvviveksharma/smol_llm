@@ -19,6 +19,7 @@ Built by **assembling** a pretrained small open model with capture, memory and a
 - [x] Phase 1: model chosen, provisional: Gemma 4 E4B (`eval/DECISION.md`)
 - [x] Phase 2: "Ask" app built (`app/`, see `app/README.md`); needs real-world use
 - [x] Phase 3: Recall built without screen recording (`memory/README.md`); needs a day of real use to judge
+- [x] Files and this Mac: find and read files, disk/apps/memory/battery facts, saved chats with a sidebar (`app/README.md`)
 - [ ] Phase 3b: optional Screenpipe adapter for on-screen text, only if recall misses show it is needed
 - [ ] Phase 4: always-on polish
 

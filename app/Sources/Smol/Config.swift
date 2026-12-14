@@ -22,6 +22,9 @@ enum Config {
     /// The activity database (events, sessions, summaries). Owner-only.
     static var memoryDBURL: URL { supportDir.appendingPathComponent("memory.sqlite") }
 
+    /// Saved chat-window conversations (kept until deleted). Owner-only; separate from the activity log.
+    static var chatsDBURL: URL { supportDir.appendingPathComponent("chats.sqlite") }
+
     /// ~/Library/Application Support/Smol (owner-only). Holds the interaction log.
     static var supportDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

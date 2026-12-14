@@ -1,33 +1,60 @@
 import AppKit
 import SwiftUI
 
-/// The chat window's content: header, scrolling transcript, composer.
+/// The chat window's content: the saved-chats sidebar (⌃⌘S), then header, scrolling transcript, composer.
 struct ChatView: View {
     @ObservedObject var model: ChatViewModel
+    @AppStorage("chatSidebarShown") private var showSidebar = true
 
     private var canSend: Bool { !model.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    static let mainMinWidth: CGFloat = 480
+
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            transcript
-            Divider()
-            composer
+        HStack(spacing: 0) {
+            if showSidebar {
+                ChatSidebar(model: model)
+                    .background(Color.primary.opacity(0.035))
+                Divider()
+            }
+            VStack(spacing: 0) {
+                header
+                Divider()
+                transcript
+                Divider()
+                composer
+            }
+            .frame(minWidth: Self.mainMinWidth)
         }
-        .frame(minWidth: 480, minHeight: 420)
+        .frame(minHeight: 420)
         .background(Color(nsColor: .windowBackgroundColor))
         .background(shortcuts)
+    }
+
+    private func toggleSidebar() {
+        withAnimation(.easeOut(duration: 0.15)) { showSidebar.toggle() }
+        model.focusToken += 1
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(spacing: 10) {
+            Button { toggleSidebar() } label: { Image(systemName: "sidebar.left") }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(showSidebar ? "Hide chats (⌃⌘S)" : "Show chats (⌃⌘S)")
             Image(systemName: "sparkle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
             Text("Smol").font(.system(size: 15, weight: .semibold))
+            if let title = model.currentTitle {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer()
             Picker("", selection: $model.think) {
                 Text("Fast").tag(false)
@@ -49,6 +76,7 @@ struct ChatView: View {
         ZStack {
             Button("") { model.think.toggle() }.keyboardShortcut("t", modifiers: .command)
             Button("") { model.newChat() }.keyboardShortcut("k", modifiers: .command)
+            Button("") { toggleSidebar() }.keyboardShortcut("s", modifiers: [.command, .control])
         }
         .frame(width: 0, height: 0)
         .opacity(0)
@@ -87,13 +115,13 @@ struct ChatView: View {
             Spacer(minLength: 40)
             Image(systemName: "sparkle").font(.system(size: 34)).foregroundStyle(.tertiary)
             Text("Ask me anything").font(.system(size: 20, weight: .semibold))
-            Text("I run on your Mac. I can also look up what you did on this computer. This chat can't see your screen; press \(Config.hotkeyLabel) for that.")
+            Text("I run on your Mac. I can look up what you did on this computer, find and read your files, and check disk space, apps, memory and battery. This chat can't see your screen; press \(Config.hotkeyLabel) for that.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             VStack(spacing: 8) {
-                ForEach(["What was I doing this morning?", "When was I using Chrome this week?", "Explain what a mutex is"], id: \.self) { prompt in
+                ForEach(["What was I doing this morning?", "Find my lease agreement", "How much disk space do I have left?"], id: \.self) { prompt in
                     Button { model.send(prompt) } label: {
                         Text(prompt)
                             .font(.system(size: 13))
@@ -127,7 +155,7 @@ struct ChatView: View {
                 .help(model.isBusy ? "Stop" : "Send (⏎)")
                 .padding(.bottom, 4)
             }
-            Text("⏎ send   ⇧⏎ new line   ⌘K new chat   ⌘T \(model.think ? "fast" : "think")")
+            Text("⏎ send   ⇧⏎ new line   ⌘K new chat   ⌘T \(model.think ? "fast" : "think")   ⌃⌘S chats")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
@@ -175,6 +203,10 @@ private struct MessageRow: View {
                     Text(note)
                         .font(.system(size: 13))
                         .foregroundStyle(message.isError ? Color.red : Color.secondary)
+                }
+                if !message.files.isEmpty, !working {
+                    FileCardList(files: message.files, answer: message.text)
+                        .frame(maxWidth: 560, alignment: .leading)
                 }
                 if !message.text.isEmpty, !working {
                     HStack(spacing: 10) {

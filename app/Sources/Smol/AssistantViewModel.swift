@@ -25,8 +25,10 @@ final class AssistantViewModel: ObservableObject {
     @Published var selectionChars = 0
     @Published var useScreen = true
     @Published var focusToken = 0
-    /// Set while a recall tool is running ("Looking through your activity…").
+    /// Set while a tool is running ("Looking through your activity…", "Searching your files…").
     @Published var toolStatus: String?
+    /// Files the tools returned for the latest answer (shown as cards).
+    @Published var files: [FileRef] = []
     @Published var think: Bool = UserDefaults.standard.bool(forKey: "think") {
         didSet { UserDefaults.standard.set(think, forKey: "think") }
     }
@@ -71,9 +73,12 @@ final class AssistantViewModel: ObservableObject {
     func send() {
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, phase != .waiting, phase != .answering else { return }
+        // Whether the previous answer used the file or system tools (then a follow-up keeps them).
+        let recentComputerUse = !messages.isEmpty && ToolRegistry.usedComputerTools(stats: stats, files: files)
         query = ""
         lastQuestion = question
         answer = ""
+        files = []
         thinkingChars = 0
         errorText = nil
         stats = nil
@@ -87,12 +92,15 @@ final class AssistantViewModel: ObservableObject {
             guard let self else { return }
             await self.captureTask?.value  // never race the screenshot
 
-            let tools = ActivityTools.shared
+            let tools = ToolRegistry.shared?.offered(for: question, recentComputerUse: recentComputerUse)
             let wasFirst = self.messages.isEmpty
             if wasFirst {
                 self.messages = ChatBuilder.firstTurn(
-                    question: question, ctx: attachScreen ? self.ctx : nil, recall: tools != nil, now: tools?.clock() ?? Date())
+                    question: question, ctx: attachScreen ? self.ctx : nil, recall: tools != nil, computer: tools?.hasComputerTools ?? false, now: tools?.clock() ?? Date())
             } else {
+                if tools?.hasComputerTools == true, let system = self.messages.first?["content"] as? String {
+                    self.messages[0]["content"] = Prompts.upgradeForComputerTools(system)
+                }
                 self.messages.append(["role": "user", "content": question])
             }
             let started = Date()
@@ -109,7 +117,7 @@ final class AssistantViewModel: ObservableObject {
                     onThinking: { [weak self] chars in self?.thinkingChars = chars },
                     onTool: { [weak self] name in
                         self?.phase = .waiting
-                        self?.toolStatus = ActivityTools.statusText(for: name)
+                        self?.toolStatus = ToolRegistry.statusText(for: name)
                     })
                 self.toolStatus = nil
                 let total = Date().timeIntervalSince(started)
@@ -118,8 +126,9 @@ final class AssistantViewModel: ObservableObject {
                 if let evalCount = outcome.evalCount, let evalNs = outcome.evalNs, evalNs > 0 {
                     parts.append(String(format: "%.0f tok/s", Double(evalCount) / (Double(evalNs) / 1e9)))
                 }
-                if !outcome.toolsUsed.isEmpty { parts.append("looked up activity") }
+                if let used = ToolRegistry.summary(of: outcome.toolsUsed) { parts.append(used) }
                 self.stats = parts.joined(separator: " · ")
+                self.files = outcome.files
                 self.messages = outcome.messages
                 self.phase = .done
                 self.log(question: question, think: think, screen: attachScreen, firstWord: firstWord, total: total,
@@ -165,6 +174,7 @@ final class AssistantViewModel: ObservableObject {
         query = ""
         lastQuestion = ""
         answer = ""
+        files = []
         thinkingChars = 0
         errorText = nil
         stats = nil

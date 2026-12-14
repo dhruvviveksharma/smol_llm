@@ -22,8 +22,8 @@ final class FileWatcher: @unchecked Sendable {
         ".ruff_cache", ".tox", ".eggs", ".terraform", "coverage", ".DS_Store",
     ]
     private static let ignoredSuffixes = [".swp", ".swo", ".tmp", ".pyc", ".o", ".class", ".log", "~", ".lock", ".sqlite-wal", ".sqlite-shm"]
-    private static let credentialNames = [".env", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "credentials", "secrets"]
-    private static let credentialSuffixes = [".pem", ".key", ".p12", ".pfx", ".keystore", ".kdbx"]
+    static let credentialNames = [".env", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "credentials", "secrets"]
+    static let credentialSuffixes = [".pem", ".key", ".p12", ".pfx", ".keystore", ".kdbx"]
 
     init(roots: [String], latency: CFTimeInterval = 5, queue: DispatchQueue, handler: @escaping @Sendable ([Change]) -> Void) {
         self.roots = roots

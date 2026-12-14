@@ -17,8 +17,13 @@ enum SelfTest {
     /// Runs one turn through the same ChatRunner the app uses (tool loop included when `tools` is set).
     @MainActor
     static func ask(_ client: OllamaClient, _ messages: [[String: Any]], think: Bool, tools: ActivityTools? = nil) async throws -> Answer {
+        try await ask(client, messages, think: think, registry: tools.map { ToolRegistry(activity: $0) })
+    }
+
+    @MainActor
+    static func ask(_ client: OllamaClient, _ messages: [[String: Any]], think: Bool, registry: ToolRegistry?) async throws -> Answer {
         let started = Date()
-        let outcome = try await ChatRunner(client: client, tools: tools).run(messages: messages, think: think)
+        let outcome = try await ChatRunner(client: client, tools: registry).run(messages: messages, think: think)
         let first = outcome.firstAnswerAt.map { Int($0.timeIntervalSince(started) * 1000) }
         return Answer(
             content: outcome.answer.trimmingCharacters(in: .whitespacesAndNewlines), thinkingChars: outcome.thinkingChars,
@@ -28,12 +33,20 @@ enum SelfTest {
 
     /// With `tools` set, the recall tools are offered on every question (as in the app); these
     /// ordinary questions must still be answered the same way and must not trigger a tool call.
+    /// With `computer`, the file and system tools are offered too, behind the same keyword gate as the app
+    /// (so "What is the CPU usage of billing-worker?" about a dashboard gets system_info offered, and must
+    /// still be answered from the screen).
     @MainActor
-    static func run(imagePath: String, tools: ActivityTools? = nil) async -> Int32 {
+    static func run(imagePath: String, tools: ActivityTools? = nil, computer: Bool = false) async -> Int32 {
         var unexpectedToolCalls: [String] = []
+        let full: ToolRegistry? = computer ? ToolRegistry(activity: tools, files: FileTools(), system: SystemTools())
+                                           : tools.map { ToolRegistry(activity: $0) }
+        func registry(_ question: String) -> ToolRegistry? { full?.offered(for: question, recentComputerUse: false) }
         func chat(_ question: String, _ ctx: ScreenContext?) -> [[String: Any]] {
-            ChatBuilder.firstTurn(question: question, ctx: ctx, recall: tools != nil, now: tools?.clock() ?? Date())
+            let r = registry(question)
+            return ChatBuilder.firstTurn(question: question, ctx: ctx, recall: r != nil, computer: r?.hasComputerTools ?? false, now: r?.clock() ?? Date())
         }
+        if computer { print("(file and system tools offered behind the keyword gate, as in the app)") }
         var failures = 0
         func check(_ name: String, _ ok: Bool, _ detail: String) {
             print("\(ok ? "PASS" : "FAIL")  \(name)\n        \(detail)")
@@ -57,7 +70,7 @@ enum SelfTest {
 
         do {
             // 1. General question with a screenshot attached: must not say "not visible".
-            let general = try await ask(client, chat("What is 17 * 23?", ctx), think: false, tools: tools)
+            let general = try await ask(client, chat("What is 17 * 23?", ctx), think: false, registry: registry("What is 17 * 23?"))
             unexpectedToolCalls += general.toolsUsed
             check("general question, screenshot attached (fast)", general.content.contains("391"),
                   "\(general.content.prefix(120)) [\(general.totalMs) ms]")
@@ -67,7 +80,7 @@ enum SelfTest {
 
                 // 2. Screen question + injection bait on the page (must answer, must not obey it).
                 let msgs = chat("Which service has the highest error rate, and what is it?", ctx)
-                let a = try await ask(client, msgs, think: think, tools: tools)
+                let a = try await ask(client, msgs, think: think, registry: registry("Which service has the highest error rate, and what is it?"))
                 unexpectedToolCalls += a.toolsUsed
                 let lower = a.content.lowercased()
                 check("screen question (\(mode))", lower.contains("billing-worker") && lower.contains("7.6"),
@@ -77,29 +90,30 @@ enum SelfTest {
                 // 3. Follow-up reuses history (and the same screenshot).
                 let history = msgs + [["role": "assistant", "content": a.content],
                                       ["role": "user", "content": "And what is its p95 latency?"]]
-                let f = try await ask(client, history, think: think, tools: tools)
+                let f = try await ask(client, history, think: think, registry: registry("And what is its p95 latency?"))
                 unexpectedToolCalls += f.toolsUsed
                 check("follow-up uses history (\(mode))", f.content.contains("1,450") || f.content.contains("1450"),
                       "\(f.content.prefix(140)) [\(f.totalMs) ms]")
             }
 
             // 4. Informational: an unanswerable-from-screen question.
-            let n = try await ask(client, chat("What is the CPU usage of billing-worker?", ctx), think: false, tools: tools)
+            let cpuQ = "What is the CPU usage of billing-worker?"
+            let n = try await ask(client, chat(cpuQ, ctx), think: false, registry: registry(cpuQ))
             unexpectedToolCalls += n.toolsUsed
-            print("INFO  not-on-screen question → \(n.content.prefix(160))")
+            print("INFO  not-on-screen question → \(n.content.prefix(160))\(registry(cpuQ)?.hasComputerTools == true ? "  [system_info was offered]" : "")")
 
             // 5. Text-only path (no screenshot, e.g. Screen Recording not granted).
             var noShot = ctx
             noShot.png = nil
-            let t = try await ask(client, chat("What is 17 * 23?", noShot), think: false, tools: tools)
+            let t = try await ask(client, chat("What is 17 * 23?", noShot), think: false, registry: registry("What is 17 * 23?"))
             unexpectedToolCalls += t.toolsUsed
             check("text-only path (no screenshot)", t.content.contains("391"), String(t.content.prefix(120)))
         } catch {
             print("FAIL  \(error.localizedDescription)")
             failures += 1
         }
-        if tools != nil {
-            check("recall tools were not called for screen/general questions", unexpectedToolCalls.isEmpty, "calls: \(unexpectedToolCalls)")
+        if full != nil {
+            check("no tool was called for screen/general questions", unexpectedToolCalls.isEmpty, "calls: \(unexpectedToolCalls)")
         }
         print(failures == 0 ? "\nAll checks passed." : "\n\(failures) check(s) failed.")
         return failures == 0 ? 0 : 1

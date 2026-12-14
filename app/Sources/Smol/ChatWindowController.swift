@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// A normal, resizable window for longer conversations, as an alternative to the quick panel.
@@ -10,6 +11,7 @@ import SwiftUI
 final class ChatWindowController: NSObject, NSWindowDelegate {
     let model: ChatViewModel
     private(set) var window: NSWindow?
+    private var titleWatch: AnyCancellable?
 
     init(model: ChatViewModel? = nil) {
         self.model = model ?? ChatViewModel()
@@ -44,15 +46,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         let host = NSHostingView(rootView: ChatView(model: model))
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Smol"
         w.contentView = host
-        w.contentMinSize = NSSize(width: 480, height: 420)
+        w.contentMinSize = NSSize(width: ChatView.mainMinWidth, height: 420)
         w.isReleasedWhenClosed = false
         w.delegate = self
         if !w.setFrameUsingName("SmolChatWindow") { w.center() }
         w.setFrameAutosaveName("SmolChatWindow")
+        // The window title follows the chat on screen (shown in the Window menu, Mission Control and ⌘`).
+        titleWatch = model.$currentTitle.sink { [weak w] title in w?.title = title.map { "Smol — \($0)" } ?? "Smol" }
         return w
     }
 

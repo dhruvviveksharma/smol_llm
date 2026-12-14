@@ -17,9 +17,6 @@ final class ActivityTools: @unchecked Sendable {
     /// The "current time" tools resolve against. Overridable so tests can use a fixed day.
     var clock: @Sendable () -> Date = { Date() }
 
-    /// The tools the app offers (set by the app delegate; nil = recall is off).
-    nonisolated(unsafe) static var shared: ActivityTools?
-
     /// Ranges longer than this get one line per day instead of a detailed timeline.
     static let overviewAfterSeconds = 36 * 3_600.0
     /// Sessions closer than this are one "active period" in a per-day line.

@@ -337,8 +337,8 @@ enum RecallSelfTest {
         }
 
         // MARK: The original checks, with tools attached
-        print("\n--- original screen/general checks with recall tools attached ---")
-        let rest = await SelfTest.run(imagePath: imagePath, tools: tools)
+        print("\n--- original screen/general checks with all tools attached (keyword gate as in the app) ---")
+        let rest = await SelfTest.run(imagePath: imagePath, tools: tools, computer: true)
         if rest != 0 { failures += 1 }
 
         print(failures == 0 ? "\nAll recall checks passed." : "\n\(failures) recall check group(s) failed.")

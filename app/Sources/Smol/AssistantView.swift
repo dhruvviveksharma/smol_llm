@@ -126,6 +126,9 @@ struct AssistantView: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if model.phase == .done, !model.files.isEmpty {
+                        FileCardList(files: model.files, answer: model.answer)
+                    }
                     if let error = model.errorText {
                         Text(error).font(.system(size: 13)).foregroundStyle(.red)
                     }

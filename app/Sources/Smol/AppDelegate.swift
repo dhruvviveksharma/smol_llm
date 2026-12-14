@@ -6,7 +6,8 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let panel = PanelController()
-    private let chat = ChatWindowController()
+    /// The chat window keeps its conversations (until deleted) in chats.sqlite; the quick panel does not.
+    private let chat = ChatWindowController(model: ChatViewModel(store: ChatStore.openDefault()))
     private var hotKey: HotKey?
     private var pauseHotKey: HotKey?
     private var chatHotKey: HotKey?
@@ -29,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if hotKey == nil { NSLog("Smol: could not register the global hotkey \(Config.hotkeyLabel)") }
 
         // Activity tracking (no screen recording): see Activity/ActivityTracker.swift.
+        var activityTools: ActivityTools?
+        defer { ToolRegistry.shared = ToolRegistry(activity: activityTools, files: FileTools(), system: SystemTools()) }  // the model's tools, whatever started
         do {
             let db = try ActivityDB(url: Config.memoryDBURL)
             let privacy = PrivacyFilter.load()
@@ -37,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tracker.onChange = { [weak self] in Task { @MainActor in self?.updateStatusIcon() } }
             tracker.start()
             self.tracker = tracker
-            ActivityTools.shared = ActivityTools(db: tracker.db, tracker: tracker)  // turns recall on
+            activityTools = ActivityTools(db: tracker.db, tracker: tracker)
             let summarizer = Summarizer(db: tracker.db)
             summarizer.refresh = { [weak tracker] in tracker?.refreshSessions() }
             summarizer.start()
@@ -88,6 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         add(menu, "Ask Smol…   \(Config.hotkeyLabel)", #selector(ask))
         add(menu, "Open chat window…   \(Config.chatHotkeyLabel)", #selector(openChat))
+        if chat.model.canSave {
+            let deleteAll = add(menu, "Delete all chats…", #selector(deleteAllChats))
+            deleteAll.isEnabled = !chat.model.conversations.isEmpty || chat.model.searchText.isEmpty == false
+        }
         menu.addItem(.separator())
 
         let status = NSMenuItem(title: modelStatus, action: nil, keyEquivalent: "")
@@ -176,6 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showActivityData() { NSWorkspace.shared.activateFileViewerSelecting([Config.memoryDBURL]) }
     @objc private func ask() { panel.show() }
     @objc private func openChat() { chat.show() }
+    @objc private func deleteAllChats() {
+        let alert = NSAlert()
+        alert.messageText = "Delete all saved chats?"
+        alert.informativeText = "Every conversation in the chat window's sidebar will be removed from this Mac. This can't be undone. (The interaction log is separate and is not changed.)"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete All")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { chat.model.deleteAll() }
+    }
     @objc private func reloadModel() { Task { await warmUp() } }
     @objc private func toggleThink() { panel.model.think.toggle() }
     @objc private func grantScreen() { ScreenCapturer.requestScreenAccess() }

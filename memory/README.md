@@ -35,6 +35,8 @@ All of this is enforced when an event is **written**, not when it is read, so wh
 
 `~/Library/Application Support/Smol/memory.sqlite` (owner-only, secure-delete on). Raw events are deleted after **30 days**; sessions and summaries after **1 year**. Nothing is ever sent anywhere: the only network traffic is to Ollama on `127.0.0.1`.
 
+Saved chat-window conversations live in a separate file, `chats.sqlite`, and are kept until you delete them; the clean-up above never touches them (see `app/README.md`).
+
 ## Controls (menu bar ✦)
 
 - **Pause tracking** or press **⌃⌥P**. The icon changes while paused, the shell hook goes quiet at once, and visits or commits made meanwhile are never imported later.

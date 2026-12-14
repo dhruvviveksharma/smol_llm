@@ -9,8 +9,11 @@ import Foundation
 @MainActor
 struct ChatRunner {
     let client: OllamaClient
-    var tools: ActivityTools?
+    var tools: ToolRegistry?
     var maxRounds = 4
+
+    /// Most file cards shown under one answer.
+    static let maxFileCards = 8
 
     struct Outcome {
         var messages: [[String: Any]]   // conversation including this turn's tool traffic and final answer
@@ -18,6 +21,8 @@ struct ChatRunner {
         var thinkingChars = 0
         var toolsUsed: [String] = []
         var toolArguments: [[String: Any]] = []
+        /// Files the tools returned this turn (deduplicated, in the order found), for the file cards.
+        var files: [FileRef] = []
         var firstAnswerAt: Date?
         var evalCount: Int?
         var evalNs: Int64?
@@ -36,7 +41,7 @@ struct ChatRunner {
             var roundText = ""
             var calls: [ToolCall] = []
             let offer = tools != nil && round < maxRounds  // the last round must answer, not call
-            for try await chunk in client.stream(messages: msgs, think: think, tools: offer ? ActivityTools.definitions : nil) {
+            for try await chunk in client.stream(messages: msgs, think: think, tools: offer ? tools?.definitions : nil) {
                 out.thinkingChars += chunk.thinking.count
                 onThinking(out.thinkingChars)
                 if !chunk.content.isEmpty {
@@ -67,8 +72,11 @@ struct ChatRunner {
                 onTool(call.name)
                 out.toolsUsed.append(call.name)
                 out.toolArguments.append(call.arguments)
-                let result = tools.execute(call)
-                msgs.append(["role": "tool", "tool_name": call.name, "content": result])
+                let result = await tools.execute(call)
+                for file in result.files where !out.files.contains(where: { $0.path == file.path }) && out.files.count < Self.maxFileCards {
+                    out.files.append(file)
+                }
+                msgs.append(["role": "tool", "tool_name": call.name, "content": result.text])
             }
         }
 

@@ -42,13 +42,13 @@ enum ToolProbe {
         return 0
     }
 
-    /// `Smol --probe-ask "<question>" [--times N] [--think] [--no-recall] [--no-tools]`: asks the model the same question N times
+    /// `Smol --probe-ask "<question>" [--times N] [--think] [--no-recall] [--no-tools] [--no-files] [--no-gate] [--computer-prompt full|tags]`: asks the model the same question N times
     /// in the app's exact configuration (recall prompt + tools, on an empty scratch store) and prints each answer.
     /// For measuring how often a small model gets something wrong, instead of guessing from one run.
     @MainActor
     static func ask(args: [String]) async -> Int32 {
         guard let i = args.firstIndex(of: "--probe-ask"), args.indices.contains(i + 1) else {
-            print("usage: Smol --probe-ask \"<question>\" [--times N] [--think] [--no-recall] [--no-tools]")
+            print("usage: Smol --probe-ask \"<question>\" [--times N] [--think] [--no-recall] [--no-tools] [--no-files] [--computer-prompt full|tags]")
             return 2
         }
         let question = args[i + 1]
@@ -60,12 +60,18 @@ enum ToolProbe {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("smol-ask-\(UUID().uuidString).sqlite")
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: scratch.path + suffix) } }
         guard let db = try? ActivityDB(url: scratch) else { print("could not open scratch store"); return 1 }
-        let tools = recall && !args.contains("--no-tools") ? ActivityTools(db: db) : nil
+        let computer = !args.contains("--no-files")
+        Prompts.applyStyleFlag(args)
+        let all = recall && !args.contains("--no-tools")
+            ? ToolRegistry(activity: ActivityTools(db: db), files: computer ? FileTools() : nil, system: computer ? SystemTools() : nil) : nil
+        // As the app does: file and system tools only for questions that look like they need them.
+        let tools = args.contains("--no-gate") ? all : all?.offered(for: question, recentComputerUse: false)
+        print("tools offered: \(tools?.definitions.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }.joined(separator: ", ") ?? "none")")
         let client = OllamaClient()
         guard await client.isUp(), await client.hasModel() else { print("Ollama or the model is not available"); return 1 }
         for n in 1...times {
             do {
-                let a = try await SelfTest.ask(client, ChatBuilder.firstTurn(question: question, ctx: nil, recall: recall), think: think, tools: tools)
+                let a = try await SelfTest.ask(client, ChatBuilder.firstTurn(question: question, ctx: nil, recall: recall, computer: tools?.hasComputerTools ?? false), think: think, registry: tools)
                 print("\(n). tools=\(a.toolsUsed) \(a.content.replacingOccurrences(of: "\n", with: " ").prefix(110))")
             } catch {
                 print("\(n). error: \(error.localizedDescription)")
