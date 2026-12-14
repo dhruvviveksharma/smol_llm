@@ -14,6 +14,12 @@
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Smol captures the frontmost window when you summon it so it can answer questions about what's on your screen. The image is sent only to the model running on this Mac.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Smol notes which files change and which git commits you make in your project folders, so it can answer "what was I working on?". It reads file names and commit subjects only, never file contents.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Smol notes which files change and which git commits you make in your project folders, so it can answer "what was I working on?". It reads file names and commit subjects only, never file contents.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Smol notes which files change and which git commits you make in your project folders, so it can answer "what was I working on?". It reads file names and commit subjects only, never file contents.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

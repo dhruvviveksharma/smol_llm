@@ -15,6 +15,13 @@ enum Config {
 
     static let hotkeyLabel = "⌃⌥Space"
 
+    static let pauseHotkeyLabel = "⌃⌥P"
+
+    static let chatHotkeyLabel = "⌃⌥C"
+
+    /// The activity database (events, sessions, summaries). Owner-only.
+    static var memoryDBURL: URL { supportDir.appendingPathComponent("memory.sqlite") }
+
     /// ~/Library/Application Support/Smol (owner-only). Holds the interaction log.
     static var supportDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

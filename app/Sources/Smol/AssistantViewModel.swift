@@ -15,7 +15,9 @@ final class AssistantViewModel: ObservableObject {
     @Published var lastQuestion = ""
     @Published var answer = ""
     @Published var thinkingChars = 0
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle {
+        didSet { ChatActivity.mark(self, busy: phase == .waiting || phase == .answering) }
+    }
     @Published var errorText: String?
     @Published var stats: String?
     @Published var feedback: Int?
@@ -23,6 +25,8 @@ final class AssistantViewModel: ObservableObject {
     @Published var selectionChars = 0
     @Published var useScreen = true
     @Published var focusToken = 0
+    /// Set while a recall tool is running ("Looking through your activity…").
+    @Published var toolStatus: String?
     @Published var think: Bool = UserDefaults.standard.bool(forKey: "think") {
         didSet { UserDefaults.standard.set(think, forKey: "think") }
     }
@@ -83,45 +87,48 @@ final class AssistantViewModel: ObservableObject {
             guard let self else { return }
             await self.captureTask?.value  // never race the screenshot
 
+            let tools = ActivityTools.shared
             let wasFirst = self.messages.isEmpty
             if wasFirst {
-                self.messages = ChatBuilder.firstTurn(question: question, ctx: attachScreen ? self.ctx : nil)
+                self.messages = ChatBuilder.firstTurn(
+                    question: question, ctx: attachScreen ? self.ctx : nil, recall: tools != nil, now: tools?.clock() ?? Date())
             } else {
                 self.messages.append(["role": "user", "content": question])
             }
-            let sent = self.messages
             let started = Date()
-            var firstAnswerAt: Date?
-            var evalCount: Int?
-            var evalNs: Int64?
 
             do {
-                for try await chunk in self.client.stream(messages: sent, think: think) {
-                    self.thinkingChars += chunk.thinking.count
-                    if !chunk.content.isEmpty {
-                        if firstAnswerAt == nil { firstAnswerAt = Date() }
-                        self.answer += chunk.content
-                        self.phase = .answering
-                    }
-                    if chunk.done {
-                        evalCount = chunk.evalCount
-                        evalNs = chunk.evalDurationNs
-                    }
-                }
+                let runner = ChatRunner(client: self.client, tools: tools)
+                let outcome = try await runner.run(
+                    messages: self.messages, think: think,
+                    onAnswer: { [weak self] text in
+                        guard let self else { return }
+                        self.answer = text
+                        if !text.isEmpty { self.phase = .answering; self.toolStatus = nil }
+                    },
+                    onThinking: { [weak self] chars in self?.thinkingChars = chars },
+                    onTool: { [weak self] name in
+                        self?.phase = .waiting
+                        self?.toolStatus = ActivityTools.statusText(for: name)
+                    })
+                self.toolStatus = nil
                 let total = Date().timeIntervalSince(started)
-                let firstWord = firstAnswerAt.map { $0.timeIntervalSince(started) } ?? total
+                let firstWord = outcome.firstAnswerAt.map { $0.timeIntervalSince(started) } ?? total
                 var parts = [think ? "Think" : "Fast", String(format: "%.1fs to first word", firstWord)]
-                if let evalCount, let evalNs, evalNs > 0 {
+                if let evalCount = outcome.evalCount, let evalNs = outcome.evalNs, evalNs > 0 {
                     parts.append(String(format: "%.0f tok/s", Double(evalCount) / (Double(evalNs) / 1e9)))
                 }
+                if !outcome.toolsUsed.isEmpty { parts.append("looked up activity") }
                 self.stats = parts.joined(separator: " · ")
-                self.messages.append(["role": "assistant", "content": self.answer])
+                self.messages = outcome.messages
                 self.phase = .done
-                self.log(question: question, think: think, screen: attachScreen, firstWord: firstWord, total: total, tokens: evalCount)
+                self.log(question: question, think: think, screen: attachScreen, firstWord: firstWord, total: total,
+                         tokens: outcome.evalCount, tools: outcome.toolsUsed)
             } catch is CancellationError {
                 self.dropFailedTurn(wasFirst)
             } catch {
                 self.dropFailedTurn(wasFirst)
+                self.toolStatus = nil
                 self.errorText = Self.friendly(error)
                 self.phase = .done
             }
@@ -132,7 +139,7 @@ final class AssistantViewModel: ObservableObject {
         if wasFirst { messages = [] } else if messages.last?["role"] as? String == "user" { messages.removeLast() }
     }
 
-    private static func friendly(_ error: Error) -> String {
+    static func friendly(_ error: Error) -> String {
         if let urlError = error as? URLError,
             [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet].contains(urlError.code)
         {
@@ -162,6 +169,7 @@ final class AssistantViewModel: ObservableObject {
         errorText = nil
         stats = nil
         feedback = nil
+        toolStatus = nil
         messages = []
         phase = .idle
     }
@@ -178,7 +186,8 @@ final class AssistantViewModel: ObservableObject {
 
     func grantScreenAccess() { ScreenCapturer.requestScreenAccess() }
 
-    private func log(question: String, think: Bool, screen: Bool, firstWord: Double, total: Double, tokens: Int?) {
+    /// Text only. Tool *results* (your activity) are never written here, only which tools ran.
+    private func log(question: String, think: Bool, screen: Bool, firstWord: Double, total: Double, tokens: Int?, tools: [String] = []) {
         var record: [String: Any] = [
             "type": "interaction", "id": logID, "model": Config.model, "think": think,
             "question": question, "answer": answer, "had_screenshot": screen && ctx?.png != nil,
@@ -187,6 +196,7 @@ final class AssistantViewModel: ObservableObject {
         if let app = ctx?.appName { record["app"] = app }
         if let title = ctx?.windowTitle { record["window"] = title }
         if let tokens { record["tokens"] = tokens }
+        if !tools.isEmpty { record["tools"] = tools }
         InteractionLog.write(record)
     }
 

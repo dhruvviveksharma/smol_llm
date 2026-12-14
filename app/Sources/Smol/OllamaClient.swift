@@ -6,6 +6,7 @@ struct ChatChunk {
     var done = false
     var evalCount: Int?
     var evalDurationNs: Int64?
+    var toolCalls: [ToolCall] = []
 }
 
 enum OllamaError: LocalizedError {
@@ -86,14 +87,15 @@ final class OllamaClient {
         _ = try? await URLSession.shared.data(for: req)
     }
 
-    func stream(messages: [[String: Any]], think: Bool) -> AsyncThrowingStream<ChatChunk, Error> {
+    func stream(messages: [[String: Any]], think: Bool, tools: [[String: Any]]? = nil) -> AsyncThrowingStream<ChatChunk, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let body: [String: Any] = [
+                    var body: [String: Any] = [
                         "model": model, "messages": messages, "stream": true, "think": think,
                         "keep_alive": -1, "options": ["num_ctx": Config.numCtx],
                     ]
+                    if let tools, !tools.isEmpty { body["tools"] = tools }
                     let req = try makeRequest("api/chat", body: body)
                     let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                     guard let http = resp as? HTTPURLResponse else { throw OllamaError.unreachable }
@@ -111,6 +113,15 @@ final class OllamaClient {
                         if let m = obj["message"] as? [String: Any] {
                             chunk.content = m["content"] as? String ?? ""
                             chunk.thinking = m["thinking"] as? String ?? ""
+                            for call in (m["tool_calls"] as? [[String: Any]]) ?? [] {
+                                guard let fn = call["function"] as? [String: Any], let name = fn["name"] as? String else { continue }
+                                var args = fn["arguments"] as? [String: Any] ?? [:]
+                                if args.isEmpty, let text = fn["arguments"] as? String, let data = text.data(using: .utf8),
+                                   let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                                    args = parsed
+                                }
+                                chunk.toolCalls.append(ToolCall(name: name, arguments: args))
+                            }
                         }
                         chunk.done = obj["done"] as? Bool ?? false
                         chunk.evalCount = (obj["eval_count"] as? NSNumber)?.intValue

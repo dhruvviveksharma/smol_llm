@@ -8,8 +8,8 @@ Built by **assembling** a pretrained small open model with capture, memory and a
 
 | Part | Job | Where |
 |---|---|---|
-| Eyes | screen/accessibility capture | Screenpipe first (Phase 3), own Swift capture later |
-| Memory | search + activity summaries | `memory/` |
+| Eyes | on-summon screenshot (now); optional continuous capture later | `app/` (Screenpipe stays an optional later step) |
+| Memory | activity log, search, hourly summaries, recall tools | `app/Sources/Smol/Activity/`, `memory/` |
 | Brain | resident small model, vision on demand | `brain/` |
 | Summon | menu-bar app, hotkey overlay | `app/` |
 
@@ -18,7 +18,8 @@ Built by **assembling** a pretrained small open model with capture, memory and a
 - [x] Phase 1 harness: `eval/` (model bake-off)
 - [x] Phase 1: model chosen, provisional: Gemma 4 E4B (`eval/DECISION.md`)
 - [x] Phase 2: "Ask" app built (`app/`, see `app/README.md`); needs real-world use
-- [ ] Phase 3: Recall
+- [x] Phase 3: Recall built without screen recording (`memory/README.md`); needs a day of real use to judge
+- [ ] Phase 3b: optional Screenpipe adapter for on-screen text, only if recall misses show it is needed
 - [ ] Phase 4: always-on polish
 
 See `eval/README.md` to run the bake-off.

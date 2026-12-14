@@ -116,7 +116,7 @@ struct AssistantView: View {
                     if model.phase == .waiting {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(model.think ? "Thinking… (\(model.thinkingChars) chars)" : "Reading…")
+                            Text(model.toolStatus ?? (model.think ? "Thinking… (\(model.thinkingChars) chars)" : "Reading…"))
                                 .foregroundStyle(.secondary)
                         }
                     }

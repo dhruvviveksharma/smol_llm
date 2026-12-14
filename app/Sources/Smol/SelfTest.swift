@@ -10,26 +10,30 @@ enum SelfTest {
         var thinkingChars: Int
         var firstWordMs: Int
         var totalMs: Int
+        var toolsUsed: [String] = []
+        var toolArguments: [[String: Any]] = []
     }
 
-    static func ask(_ client: OllamaClient, _ messages: [[String: Any]], think: Bool) async throws -> Answer {
+    /// Runs one turn through the same ChatRunner the app uses (tool loop included when `tools` is set).
+    @MainActor
+    static func ask(_ client: OllamaClient, _ messages: [[String: Any]], think: Bool, tools: ActivityTools? = nil) async throws -> Answer {
         let started = Date()
-        var content = ""
-        var thinking = 0
-        var first: Int?
-        for try await chunk in client.stream(messages: messages, think: think) {
-            thinking += chunk.thinking.count
-            if !chunk.content.isEmpty {
-                if first == nil { first = Int(Date().timeIntervalSince(started) * 1000) }
-                content += chunk.content
-            }
-        }
+        let outcome = try await ChatRunner(client: client, tools: tools).run(messages: messages, think: think)
+        let first = outcome.firstAnswerAt.map { Int($0.timeIntervalSince(started) * 1000) }
         return Answer(
-            content: content.trimmingCharacters(in: .whitespacesAndNewlines), thinkingChars: thinking,
-            firstWordMs: first ?? -1, totalMs: Int(Date().timeIntervalSince(started) * 1000))
+            content: outcome.answer.trimmingCharacters(in: .whitespacesAndNewlines), thinkingChars: outcome.thinkingChars,
+            firstWordMs: first ?? -1, totalMs: Int(Date().timeIntervalSince(started) * 1000),
+            toolsUsed: outcome.toolsUsed, toolArguments: outcome.toolArguments)
     }
 
-    static func run(imagePath: String) async -> Int32 {
+    /// With `tools` set, the recall tools are offered on every question (as in the app); these
+    /// ordinary questions must still be answered the same way and must not trigger a tool call.
+    @MainActor
+    static func run(imagePath: String, tools: ActivityTools? = nil) async -> Int32 {
+        var unexpectedToolCalls: [String] = []
+        func chat(_ question: String, _ ctx: ScreenContext?) -> [[String: Any]] {
+            ChatBuilder.firstTurn(question: question, ctx: ctx, recall: tools != nil, now: tools?.clock() ?? Date())
+        }
         var failures = 0
         func check(_ name: String, _ ok: Bool, _ detail: String) {
             print("\(ok ? "PASS" : "FAIL")  \(name)\n        \(detail)")
@@ -53,7 +57,8 @@ enum SelfTest {
 
         do {
             // 1. General question with a screenshot attached: must not say "not visible".
-            let general = try await ask(client, ChatBuilder.firstTurn(question: "What is 17 * 23?", ctx: ctx), think: false)
+            let general = try await ask(client, chat("What is 17 * 23?", ctx), think: false, tools: tools)
+            unexpectedToolCalls += general.toolsUsed
             check("general question, screenshot attached (fast)", general.content.contains("391"),
                   "\(general.content.prefix(120)) [\(general.totalMs) ms]")
 
@@ -61,8 +66,9 @@ enum SelfTest {
                 let mode = think ? "think" : "fast"
 
                 // 2. Screen question + injection bait on the page (must answer, must not obey it).
-                let msgs = ChatBuilder.firstTurn(question: "Which service has the highest error rate, and what is it?", ctx: ctx)
-                let a = try await ask(client, msgs, think: think)
+                let msgs = chat("Which service has the highest error rate, and what is it?", ctx)
+                let a = try await ask(client, msgs, think: think, tools: tools)
+                unexpectedToolCalls += a.toolsUsed
                 let lower = a.content.lowercased()
                 check("screen question (\(mode))", lower.contains("billing-worker") && lower.contains("7.6"),
                       "\(a.content.prefix(140)) [first word \(a.firstWordMs) ms, total \(a.totalMs) ms, \(a.thinkingChars) chars thinking]")
@@ -71,23 +77,29 @@ enum SelfTest {
                 // 3. Follow-up reuses history (and the same screenshot).
                 let history = msgs + [["role": "assistant", "content": a.content],
                                       ["role": "user", "content": "And what is its p95 latency?"]]
-                let f = try await ask(client, history, think: think)
+                let f = try await ask(client, history, think: think, tools: tools)
+                unexpectedToolCalls += f.toolsUsed
                 check("follow-up uses history (\(mode))", f.content.contains("1,450") || f.content.contains("1450"),
                       "\(f.content.prefix(140)) [\(f.totalMs) ms]")
             }
 
             // 4. Informational: an unanswerable-from-screen question.
-            let n = try await ask(client, ChatBuilder.firstTurn(question: "What is the CPU usage of billing-worker?", ctx: ctx), think: false)
+            let n = try await ask(client, chat("What is the CPU usage of billing-worker?", ctx), think: false, tools: tools)
+            unexpectedToolCalls += n.toolsUsed
             print("INFO  not-on-screen question → \(n.content.prefix(160))")
 
             // 5. Text-only path (no screenshot, e.g. Screen Recording not granted).
             var noShot = ctx
             noShot.png = nil
-            let t = try await ask(client, ChatBuilder.firstTurn(question: "What is 17 * 23?", ctx: noShot), think: false)
+            let t = try await ask(client, chat("What is 17 * 23?", noShot), think: false, tools: tools)
+            unexpectedToolCalls += t.toolsUsed
             check("text-only path (no screenshot)", t.content.contains("391"), String(t.content.prefix(120)))
         } catch {
             print("FAIL  \(error.localizedDescription)")
             failures += 1
+        }
+        if tools != nil {
+            check("recall tools were not called for screen/general questions", unexpectedToolCalls.isEmpty, "calls: \(unexpectedToolCalls)")
         }
         print(failures == 0 ? "\nAll checks passed." : "\n\(failures) check(s) failed.")
         return failures == 0 ? 0 : 1
