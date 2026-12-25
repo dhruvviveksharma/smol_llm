@@ -1,4 +1,7 @@
-"""Train the character model. Run `python train.py --help` for the options."""
+"""Train on the Shakespeare text, or on shards from prepare.py with --shards.
+
+Run `python train.py --help` for the options.
+"""
 
 import argparse
 import contextlib
@@ -26,6 +29,12 @@ PRESETS = {
         model=dict(n_layer=6, width=384, n_head=6, n_kv_head=2, ffn_hidden=1024,
                    block_size=256, dropout=0.2),
         train=dict(steps=5000, batch_size=64, warmup=200, eval_every=250),
+    ),
+    # About 59M parameters, for comparing choices on about 1B tokens of shards.
+    "small": dict(
+        model=dict(n_layer=12, width=512, n_head=8, n_kv_head=4, ffn_hidden=1344,
+                   block_size=1024),
+        train=dict(steps=15000, batch_size=64, warmup=500, eval_every=500),
     ),
 }
 
@@ -69,12 +78,40 @@ def autocast(device):
     return contextlib.nullcontext()
 
 
+class CharData:
+    """The Shakespeare text, one token per character."""
+
+    def __init__(self, path):
+        tokenizer, train_ids, val_ids = data.load(path)
+        self.ids = {"train": train_ids, "val": val_ids}
+        self.vocab_size = tokenizer.vocab_size
+        self.identity = {"chars": tokenizer.chars}
+        self.description = f"{len(train_ids):,} training characters"
+
+    def batch(self, split, batch_size, block_size, seed, device):
+        return data.get_batch(self.ids[split], batch_size, block_size, seed, device)
+
+
+class ShardData:
+    """Tokenized shards made by prepare.py."""
+
+    def __init__(self, root):
+        from tokenizers import Tokenizer
+        from shards import Shards
+        self.shards = Shards(root)
+        self.vocab_size = Tokenizer.from_str(self.shards.tokenizer_json).get_vocab_size()
+        # Kept in the checkpoint, so sampling needs no other file.
+        self.identity = {"tokenizer": self.shards.tokenizer_json}
+        self.description = f"{self.shards.size():,} training tokens"
+        self.batch = self.shards.batch
+
+
 @torch.no_grad()
-def evaluate(model, ids, args, block_size):
+def evaluate(model, dataset, args, block_size):
     model.eval()
     losses = []
     for i in range(args.eval_batches):
-        x, y = data.get_batch(ids, args.batch_size, block_size, 10_000_000 + i, args.device)
+        x, y = dataset.batch("val", args.batch_size, block_size, 10_000_000 + i, args.device)
         with autocast(args.device):
             losses.append(model(x, y)[1].item())
     model.train()
@@ -92,7 +129,8 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--preset", choices=PRESETS, default="tiny")
     p.add_argument("--out", help="run directory (default: runs/<preset>)")
-    p.add_argument("--data", default=data.DEFAULT_TEXT)
+    p.add_argument("--data", default=data.DEFAULT_TEXT, help="text file for character training")
+    p.add_argument("--shards", help="directory made by prepare.py")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu",
                    help="cuda (also for AMD ROCm), cpu or mps")
     p.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
@@ -122,26 +160,27 @@ def parse_args(argv=None):
 
 # Saved with the checkpoint and restored on resume, so a resumed run is the same run.
 RUN_SETTINGS = ["optimizer", "muon_lr", "adamw_lr", "weight_decay", "steps", "batch_size",
-                "warmup", "seed", "overfit_batch"]
+                "warmup", "seed", "overfit_batch", "shards"]
 
 
 def main(argv=None):
     args = parse_args(argv)
     torch.manual_seed(args.seed)
-    tokenizer, train_ids, val_ids = data.load(args.data)
-
     last = args.out / "last.pt"
     if args.resume:
         checkpoint = torch.load(last, map_location="cpu", weights_only=True)
-        if checkpoint["chars"] != tokenizer.chars:
-            raise SystemExit("the text's characters differ from the checkpoint's")
         config = ModelConfig(**checkpoint["config"])
         for key, value in checkpoint["run"].items():
             setattr(args, key, value)
     else:
         if last.exists():
             raise SystemExit(f"{last} exists: pass --resume, or choose another --out")
-        config = ModelConfig(vocab_size=tokenizer.vocab_size, **PRESETS[args.preset]["model"])
+        config = None
+    dataset = ShardData(args.shards) if args.shards else CharData(args.data)
+    if config is None:
+        config = ModelConfig(vocab_size=dataset.vocab_size, **PRESETS[args.preset]["model"])
+    elif any(checkpoint.get(k) != v for k, v in dataset.identity.items()):
+        raise SystemExit("the data's characters or tokenizer differ from the checkpoint's")
     args.out.mkdir(parents=True, exist_ok=True)
 
     model = Transformer(config).to(args.device)
@@ -154,8 +193,8 @@ def main(argv=None):
         start, best = checkpoint["step"], checkpoint["best"]
 
     print(f"{model.num_params() / 1e6:.2f}M parameters on {args.device}, "
-          f"{len(train_ids):,} training characters, "
-          f"expected starting loss about {math.log(tokenizer.vocab_size):.2f}")
+          f"{dataset.description}, "
+          f"expected starting loss about {math.log(dataset.vocab_size):.2f}")
 
     log_path = args.out / "log.csv"
     new_log = not log_path.exists()
@@ -175,7 +214,7 @@ def main(argv=None):
             opt.zero_grad(set_to_none=True)
 
         batch_seed = args.seed if args.overfit_batch else args.seed + step
-        x, y = data.get_batch(train_ids, args.batch_size, config.block_size, batch_seed, args.device)
+        x, y = dataset.batch("train", args.batch_size, config.block_size, batch_seed, args.device)
         # Seeded per step, so dropout is the same whether or not the run was resumed.
         torch.manual_seed(args.seed + step)
         with autocast(args.device):
@@ -189,7 +228,7 @@ def main(argv=None):
 
         done = step + 1
         if step == 0 or done % args.eval_every == 0 or done == end:
-            val = evaluate(model, val_ids, args, config.block_size)
+            val = evaluate(model, dataset, args, config.block_size)
             elapsed = time.time() - started
             print(f"step {done:6d}  train {loss.item():.4f}  val {val:.4f}  "
                   f"grad {grad_norm.item():.2f}  {elapsed:.0f}s", flush=True)
@@ -202,7 +241,7 @@ def main(argv=None):
                 model=model.state_dict(),
                 optimizers=[o.state_dict() for o in optimizers],
                 config=asdict(config),
-                chars=tokenizer.chars,
+                **dataset.identity,
                 run={k: getattr(args, k) for k in RUN_SETTINGS},
                 step=done,
                 best=best,

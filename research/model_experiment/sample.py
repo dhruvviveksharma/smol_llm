@@ -21,15 +21,22 @@ def main():
     args = p.parse_args()
 
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    tokenizer = CharTokenizer(checkpoint["chars"])
+    if "chars" in checkpoint:
+        tokenizer = CharTokenizer(checkpoint["chars"])
+        encode, decode = tokenizer.encode, tokenizer.decode
+    else:
+        from tokenizers import Tokenizer
+        tokenizer = Tokenizer.from_str(checkpoint["tokenizer"])
+        encode = lambda text: tokenizer.encode(text, add_special_tokens=False).ids
+        decode = tokenizer.decode
     model = Transformer(ModelConfig(**checkpoint["config"]))
     model.load_state_dict(checkpoint["model"])
     model.to(args.device).eval()
 
-    idx = torch.tensor([tokenizer.encode(args.prompt)], device=args.device)
+    idx = torch.tensor([encode(args.prompt)], device=args.device)
     generator = torch.Generator().manual_seed(args.seed)
     out = model.generate(idx, args.tokens, args.temperature, args.top_k, generator)
-    print(tokenizer.decode(out[0].tolist()))
+    print(decode(out[0].tolist()))
 
 
 if __name__ == "__main__":

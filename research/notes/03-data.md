@@ -6,6 +6,7 @@
 - Code and math (Stack-Edu, InfiMM-WebMath, FineMath) and Cosmopedia were mixed in from the start.
 - **One stage** with consistently good data beat the multi-stage approach used for their 1.7B.
 - Tokenizer: 49,152 entries.
+- The public `stack-edu` release lists files without their text (checked 2026-12-25), so it can't be used directly.
 - **For you:** copy this shape. Reusing their tokenizer is reasonable, but train your own once to learn how.
 
 ## FineWeb and FineWeb-Edu (2024)

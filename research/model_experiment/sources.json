@@ -1,0 +1,28 @@
+{
+  "web": {
+    "repo": "HuggingFaceTB/dclm-edu",
+    "files": "data/*.parquet",
+    "columns": ["text"],
+    "min_score": ["edu_int_score", 3],
+    "weight": 0.85
+  },
+  "math": {
+    "repo": "HuggingFaceTB/finemath",
+    "files": "finemath-4plus/*.parquet",
+    "columns": ["text"],
+    "weight": 0.05
+  },
+  "textbooks": {
+    "repo": "HuggingFaceTB/smollm-corpus",
+    "files": "cosmopedia-v2/*.parquet",
+    "columns": ["text"],
+    "weight": 0.05
+  },
+  "code": {
+    "repo": "bigcode/starcoderdata",
+    "files": "python/*.parquet",
+    "columns": ["content", "text"],
+    "weight": 0.05,
+    "gated": true
+  }
+}

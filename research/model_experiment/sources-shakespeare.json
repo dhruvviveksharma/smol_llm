@@ -1,0 +1,8 @@
+{
+  "shakespeare": {
+    "local": "data/shakespeare/parquet",
+    "files": "*.parquet",
+    "columns": ["text"],
+    "weight": 1.0
+  }
+}
